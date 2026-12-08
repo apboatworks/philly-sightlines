@@ -1,0 +1,1022 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Could They See Each Other? — Philadelphia 3D Sightlines</title>
+
+  <!-- Discord / Open Graph Embed Metadata -->
+  <meta name="description" content="Interactive 3D Philadelphia cutout model of 3,402 buildings georeferencing two photos (3400 Walnut St & 1700 Market St, 30F) with real-time GPU viewsheds and sightline analysis." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://apboatworks.github.io/philly-sightlines/" />
+  <meta property="og:title" content="Could They See Each Other? — Philadelphia 3D Sightlines" />
+  <meta property="og:description" content="No line of sight: 1.29 mi apart, Photo 2 faces 94° away (South vs West), and 5 buildings block the 3D ray. Explore the interactive 3,402-building 3D viewshed model." />
+  <meta property="og:image" content="https://apboatworks.github.io/philly-sightlines/og-preview.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Philadelphia 3D Sightlines & Viewshed Model" />
+  <meta name="twitter:description" content="Interactive 3D cutout of Philadelphia showing where both photos were taken and every building face visible from each camera." />
+  <meta name="twitter:image" content="https://apboatworks.github.io/philly-sightlines/og-preview.png" />
+  <meta name="theme-color" content="#06b6d4" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --bg: #0c111d;
+      --card: rgba(15, 23, 42, 0.92);
+      --border: rgba(148, 163, 184, 0.22);
+      --fg: #f1f5f9;
+      --muted: #94a3b8;
+      --primary: #06b6d4;
+      --primary-fg: #04131c;
+      --secondary: rgba(148, 163, 184, 0.14);
+    }
+    html.light {
+      --bg: #eef2f6;
+      --card: rgba(255, 255, 255, 0.94);
+      --border: rgba(15, 23, 42, 0.14);
+      --fg: #0f172a;
+      --muted: #475569;
+      --primary: #0284c7;
+      --primary-fg: #ffffff;
+      --secondary: rgba(15, 23, 42, 0.08);
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .ui-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      color: var(--fg);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+    .ui-muted { color: var(--muted); }
+    .ui-btn {
+      border: 1px solid var(--border);
+      color: var(--fg);
+      background: transparent;
+      transition: background 120ms ease, color 120ms ease;
+    }
+    .ui-btn:hover { background: var(--secondary); }
+    .ui-btn-active {
+      background: var(--primary) !important;
+      color: var(--primary-fg) !important;
+      border-color: transparent !important;
+    }
+    #glCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+    #glCanvas:active { cursor: grabbing; }
+    .label-pin {
+      position: absolute;
+      transform: translate(-50%, -100%);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+    input[type="range"] {
+      height: 4px;
+      border-radius: 999px;
+      cursor: pointer;
+      accent-color: var(--primary);
+    }
+    body.clean-hud .hud-chrome { display: none !important; }
+  </style>
+</head>
+<body class="antialiased">
+  <div id="stage" class="relative w-full h-full overflow-hidden">
+    <canvas id="glCanvas"></canvas>
+
+    <!-- POV Photo Verification Overlay -->
+    <div id="povOverlayWrap" class="hidden pointer-events-none absolute inset-0 flex items-center justify-center z-10">
+      <div id="povFrame" class="relative border-2 border-white/75 shadow-2xl overflow-hidden">
+        <img id="povImg" src="" alt="Reference photo overlay" class="w-full h-full object-fill" style="opacity: 0;" />
+        <div id="povBadge" class="absolute top-2 left-2 px-2.5 py-0.5 rounded-md text-xs font-semibold bg-black/75 text-white"></div>
+      </div>
+    </div>
+
+    <!-- Floating 3D Landmark Labels -->
+    <div id="labelsLayer" class="pointer-events-none absolute inset-0 overflow-hidden z-20"></div>
+
+    <!-- Top-Left Verdict & Header Card -->
+    <div class="hud-chrome absolute top-3 left-3 right-3 sm:right-auto z-30 sm:max-w-[410px]">
+      <div class="ui-card rounded-xl shadow-xl px-3.5 py-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 min-w-0">
+            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-rose-500/20 text-rose-400 border border-rose-500/35 shrink-0">
+              No Line of Sight
+            </span>
+            <h1 class="text-xs sm:text-sm font-semibold truncate">Philadelphia 3D Sightlines</h1>
+          </div>
+          <div class="flex items-center gap-1 shrink-0">
+            <button id="btnTogglePhotosMobile" class="sm:hidden ui-btn text-xs px-2 py-0.5 rounded-md">Photos</button>
+            <button id="btnTheme" class="ui-btn text-xs px-2 py-0.5 rounded-md" title="Toggle Light/Dark theme">Light</button>
+            <button id="btnToggleInfo" class="ui-btn text-xs px-2 py-0.5 rounded-md">Details</button>
+          </div>
+        </div>
+
+        <p class="mt-1.5 text-xs ui-muted leading-relaxed">
+          <span class="font-semibold text-cyan-400">Photo 1</span> (3400 Walnut St) &amp;
+          <span class="font-semibold text-amber-400">Photo 2</span> (1700 Market St, ~30F) are
+          <span class="font-mono font-semibold" style="color:var(--fg)">2.08 km (1.29 mi)</span> apart.
+          Photo 2 faces South (<span class="font-mono">94°</span> away), and
+          <span class="font-semibold text-rose-400">5 buildings</span> block the direct 3D ray.
+        </p>
+
+        <div id="infoDrawer" class="hidden mt-2.5 pt-2.5 space-y-2 text-xs" style="border-top:1px solid var(--border)">
+          <div class="grid grid-cols-1 gap-1.5">
+            <div class="p-2 rounded-lg bg-cyan-500/10 border border-cyan-500/25">
+              <div class="font-semibold text-cyan-400 flex items-center justify-between">
+                <span>Photo 1 · 3400 Walnut St (Penn)</span>
+                <button data-preset="p1" class="preset-jump underline text-xs font-normal">Jump POV</button>
+              </div>
+              <div class="font-mono text-xs ui-muted mt-0.5">
+                39.95290°N, 75.19312°W · 18m ASL (59 ft) · Hdg 95.8° · FOV 20.5°×27°
+              </div>
+              <div class="text-xs ui-muted mt-0.5">
+                Looking ESE down Walnut St past 3401 Walnut &amp; Jaffe Hall toward FMC Tower and One/Two Liberty Place.
+              </div>
+            </div>
+            <div class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/25">
+              <div class="font-semibold text-amber-400 flex items-center justify-between">
+                <span>Photo 2 · 1700 Market St (~30th Fl)</span>
+                <button data-preset="p2" class="preset-jump underline text-xs font-normal">Jump POV</button>
+              </div>
+              <div class="font-mono text-xs ui-muted mt-0.5">
+                39.95244°N, 75.16878°W · 134m ASL (440 ft) · Hdg 179.5° · FOV 70.5°×56°
+              </div>
+              <div class="text-xs ui-muted mt-0.5">
+                Looking South from SE corner window over Duane Morris Plaza, Provident Trust, Sofitel, Hotel Palomar, The Drake &amp; Rittenhouse Sq.
+              </div>
+            </div>
+          </div>
+
+          <div class="p-2 rounded-lg bg-rose-500/10 border border-rose-500/25">
+            <div class="font-semibold text-rose-400 mb-1">Direct Sightline Obstructions (P1 → P2)</div>
+            <div id="blockerList" class="space-y-0.5 font-mono text-xs ui-muted"></div>
+          </div>
+          <div class="text-xs ui-muted">
+            3,402 LiDAR-derived buildings from City of Philadelphia GIS (<span class="font-mono">LI_BUILDING_FOOTPRINTS</span>) · Prism: 2.99 km × 1.37 km.
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Top-Right Legend & Reference Photos Toggle -->
+    <div class="hud-chrome absolute top-3 right-3 z-30 flex flex-col items-end gap-2">
+      <div class="hidden sm:block ui-card rounded-xl shadow-xl px-3 py-2 text-xs space-y-1.5">
+        <div class="font-semibold flex items-center justify-between gap-3">
+          <span>3D Viewshed</span>
+          <button id="btnTogglePhotos" class="ui-btn text-xs px-2 py-0.5 rounded-md font-medium">Photos</button>
+        </div>
+        <div class="space-y-1">
+          <div class="flex items-center gap-2"><span class="w-3 h-3 rounded-sm bg-cyan-400 shrink-0"></span><span>Visible in Photo 1</span></div>
+          <div class="flex items-center gap-2"><span class="w-3 h-3 rounded-sm bg-amber-400 shrink-0"></span><span>Visible in Photo 2</span></div>
+          <div class="flex items-center gap-2"><span class="w-3 h-3 rounded-sm bg-emerald-400 shrink-0"></span><span>Visible in Both</span></div>
+          <div class="flex items-center gap-2"><span class="w-3 h-3 rounded-sm bg-rose-500 shrink-0"></span><span>Sightline Blockers</span></div>
+        </div>
+      </div>
+
+      <!-- Collapsible Reference Photos Drawer -->
+      <div id="photosDrawer" class="hidden mt-24 sm:mt-0 ui-card rounded-xl shadow-2xl p-2.5 w-[270px] sm:w-[320px]">
+        <div class="flex items-center justify-between mb-2">
+          <span class="text-xs font-semibold">Reference Photos</span>
+          <button id="btnClosePhotos" class="text-xs ui-muted hover:underline">Close</button>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div class="space-y-1">
+            <img id="thumbP1" src="./photo1.jpg" alt="Photo 1" class="w-full h-32 object-cover rounded-lg border border-cyan-400/50 cursor-pointer" title="Click to jump to Photo 1 POV" />
+            <div class="text-xs font-medium text-cyan-400">Photo 1 · 3400 Walnut</div>
+          </div>
+          <div class="space-y-1">
+            <img id="thumbP2" src="./photo2.jpg" alt="Photo 2" class="w-full h-32 object-cover rounded-lg border border-amber-400/50 cursor-pointer" title="Click to jump to Photo 2 POV" />
+            <div class="text-xs font-medium text-amber-400">Photo 2 · 1700 Market</div>
+          </div>
+        </div>
+        <p class="mt-2 text-xs ui-muted">
+          Click either photo to fly into its exact 3D camera POV and cross-fade the photo overlay.
+        </p>
+      </div>
+    </div>
+
+    <!-- Bottom Controls Dock -->
+    <div class="hud-chrome absolute bottom-3 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-20px)] max-w-[820px]">
+      <div class="ui-card rounded-xl shadow-2xl px-3 py-2 space-y-2">
+        <!-- POV Overlay slider -->
+        <div id="povSliderRow" class="hidden flex items-center justify-between gap-3 pb-1.5 text-xs" style="border-bottom:1px solid var(--border)">
+          <span id="povSliderLabel" class="font-medium shrink-0">Photo Overlay</span>
+          <input id="povOpacity" type="range" min="0" max="100" value="45" class="flex-1" />
+          <span id="povOpacityVal" class="font-mono tabular-nums w-9 text-right">45%</span>
+          <button id="btnExitPov" class="ui-btn px-2 py-0.5 rounded-md shrink-0">Exit POV</button>
+        </div>
+
+        <!-- Row 1: Camera Presets -->
+        <div class="flex items-center gap-1.5 overflow-x-auto whitespace-nowrap pb-0.5">
+          <span class="text-xs ui-muted mr-1 shrink-0">Camera:</span>
+          <button data-preset="overview" class="preset-btn ui-btn ui-btn-active px-2.5 py-1 rounded-lg text-xs font-medium">3D Prism Overview</button>
+          <button data-preset="p1" class="preset-btn ui-btn px-2.5 py-1 rounded-lg text-xs font-medium">Photo 1 POV</button>
+          <button data-preset="p2" class="preset-btn ui-btn px-2.5 py-1 rounded-lg text-xs font-medium">Photo 2 POV</button>
+          <button data-preset="profile" class="preset-btn ui-btn px-2.5 py-1 rounded-lg text-xs font-medium">Sightline Profile</button>
+          <button data-preset="top" class="preset-btn ui-btn px-2.5 py-1 rounded-lg text-xs font-medium">Top-Down Map</button>
+        </div>
+
+        <!-- Row 2: Layer Toggles -->
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 text-xs" style="border-top:1px solid var(--border)">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="chkV1" type="checkbox" checked class="accent-cyan-500" />
+              <span class="text-cyan-400 font-medium">Photo 1 View</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="chkV2" type="checkbox" checked class="accent-amber-500" />
+              <span class="text-amber-400 font-medium">Photo 2 View</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="chkFrustum" type="checkbox" checked class="accent-sky-400" />
+              <span>FOV Cones</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="chkRay" type="checkbox" checked class="accent-rose-500" />
+              <span>Sightline &amp; Blockers</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer">
+              <input id="chkLabels" type="checkbox" checked class="accent-sky-400" />
+              <span>Labels</span>
+            </label>
+          </div>
+          <span class="hidden md:inline text-xs ui-muted">Drag to orbit · Right-drag to pan · Scroll/pinch to zoom</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Loading Indicator -->
+    <div id="loadingBanner" class="absolute inset-0 z-40 flex items-center justify-center" style="background:var(--bg)">
+      <div class="ui-card px-4 py-3 rounded-xl shadow-lg text-xs font-medium">
+        Loading 3,402 Philadelphia 3D buildings &amp; computing GPU viewsheds…
+      </div>
+    </div>
+  </div>
+
+  <script src="./data.js"></script>
+  <script>
+  (async function () {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('clean') === '1') document.body.classList.add('clean-hud');
+
+    const BUNDLE = window.PHILLY_BUNDLE;
+    if (!BUNDLE) {
+      document.getElementById('loadingBanner').textContent = 'Failed to load Philadelphia 3D dataset (data.js).';
+      return;
+    }
+
+    const blockerListEl = document.getElementById('blockerList');
+    BUNDLE.blockers.forEach(b => {
+      const div = document.createElement('div');
+      const label = b.name ? `${b.addr} (${b.name})` : b.addr;
+      div.textContent = `${Math.round(b.dist)}m · ${label} (+${b.over}m above ray)`;
+      blockerListEl.appendChild(div);
+    });
+
+    // --- Matrix Math ---
+    function mat4Mul(a, b) {
+      const out = new Float32Array(16);
+      for (let c = 0; c < 4; c++) {
+        for (let r = 0; r < 4; r++) {
+          out[c*4 + r] =
+            a[0*4 + r]*b[c*4 + 0] + a[1*4 + r]*b[c*4 + 1] +
+            a[2*4 + r]*b[c*4 + 2] + a[3*4 + r]*b[c*4 + 3];
+        }
+      }
+      return out;
+    }
+    function mat4Perspective(vfovRad, aspect, near, far) {
+      const f = 1.0 / Math.tan(vfovRad / 2.0);
+      const nf = 1.0 / (near - far);
+      const m = new Float32Array(16);
+      m[0] = f / aspect; m[5] = f; m[10] = (far + near) * nf; m[11] = -1; m[14] = (2 * far * near) * nf;
+      return m;
+    }
+    function mat4LookAt(eye, target, up) {
+      let zx = eye[0]-target[0], zy = eye[1]-target[1], zz = eye[2]-target[2];
+      let zlen = Math.hypot(zx, zy, zz) || 1;
+      zx /= zlen; zy /= zlen; zz /= zlen;
+      let xx = up[1]*zz - up[2]*zy, xy = up[2]*zx - up[0]*zz, xz = up[0]*zy - up[1]*zx;
+      let xlen = Math.hypot(xx, xy, xz) || 1;
+      xx /= xlen; xy /= xlen; xz /= xlen;
+      let yx = zy*xz - zz*xy, yy = zz*xx - zx*xz, yz = zx*xy - zy*xx;
+      const m = new Float32Array(16);
+      m[0]=xx; m[1]=yx; m[2]=zx; m[4]=xy; m[5]=yy; m[6]=zy; m[8]=xz; m[9]=yz; m[10]=zz;
+      m[12]=-(xx*eye[0]+xy*eye[1]+xz*eye[2]);
+      m[13]=-(yx*eye[0]+yy*eye[1]+yz*eye[2]);
+      m[14]=-(zx*eye[0]+zy*eye[1]+zz*eye[2]);
+      m[15]=1;
+      return m;
+    }
+    function camForward(yawDeg, pitchDeg) {
+      const y = yawDeg * Math.PI / 180, p = pitchDeg * Math.PI / 180;
+      return [Math.sin(y)*Math.cos(p), Math.cos(y)*Math.cos(p), Math.sin(p)];
+    }
+    function buildPhotoCam(p, near, far) {
+      const eye = [p.x, p.y, p.z];
+      const fwd = camForward(p.yaw, p.pitch);
+      const target = [eye[0]+fwd[0]*100, eye[1]+fwd[1]*100, eye[2]+fwd[2]*100];
+      const hfovRad = p.hfov * Math.PI / 180;
+      const vfovRad = 2 * Math.atan(Math.tan(hfovRad / 2) / p.aspect);
+      const view = mat4LookAt(eye, target, [0, 0, 1]);
+      const proj = mat4Perspective(vfovRad, p.aspect, near, far);
+      return { eye, fwd, target, vfovRad, hfovRad, aspect: p.aspect, near, far, view, proj, vp: mat4Mul(proj, view) };
+    }
+
+    const cam1 = buildPhotoCam(BUNDLE.p1, 6.0, 3600.0);
+    const cam2 = buildPhotoCam(BUNDLE.p2, 8.0, 3000.0);
+
+    // --- Inflate compressed binary building mesh ---
+    async function inflateB64(b64) {
+      const binStr = atob(b64);
+      const bytes = new Uint8Array(binStr.length);
+      for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+      const ds = new DecompressionStream('deflate');
+      const writer = ds.writable.getWriter();
+      writer.write(bytes);
+      writer.close();
+      return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    }
+
+    const rawBytes = await inflateB64(BUNDLE.meshB64);
+    const dv = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+    const vertCount = BUNDLE.triCount * 3;
+    const bldgData = new Float32Array(vertCount * 7);
+    for (let i = 0; i < vertCount; i++) {
+      const o = i * 10, j = i * 7;
+      bldgData[j+0] = dv.getInt16(o + 0, true) * 0.1;
+      bldgData[j+1] = dv.getInt16(o + 2, true) * 0.1;
+      bldgData[j+2] = dv.getInt16(o + 4, true) * 0.1;
+      bldgData[j+3] = dv.getInt8(o + 6) / 127.0;
+      bldgData[j+4] = dv.getInt8(o + 7) / 127.0;
+      bldgData[j+5] = dv.getInt8(o + 8) / 127.0;
+      bldgData[j+6] = dv.getUint8(o + 9);
+    }
+
+    // --- Build Cutout Rectangular Prism Terrain + Cutaway Walls + River + Parks ---
+    const halfX = BUNDLE.halfX, halfY = BUNDLE.halfY, SLAB_BOTTOM = -110.0;
+    const NX = BUNDLE.terrain.nx, NY = BUNDLE.terrain.ny, TZ = BUNDLE.terrain.z;
+    function terrainPos(ix, iy) {
+      return [-halfX + (2*halfX)*ix/NX, -halfY + (2*halfY)*iy/NY, TZ[iy][ix]];
+    }
+    const envArr = [];
+    function pushEnvTri(a, b, c, n, mat) {
+      envArr.push(a[0],a[1],a[2],n[0],n[1],n[2],mat, b[0],b[1],b[2],n[0],n[1],n[2],mat, c[0],c[1],c[2],n[0],n[1],n[2],mat);
+    }
+    function triNormal(a, b, c) {
+      const ux=b[0]-a[0], uy=b[1]-a[1], uz=b[2]-a[2], vx=c[0]-a[0], vy=c[1]-a[1], vz=c[2]-a[2];
+      let nx=uy*vz-uz*vy, ny=uz*vx-ux*vz, nz=ux*vy-uy*vx;
+      const L = Math.hypot(nx, ny, nz) || 1;
+      return [nx/L, ny/L, nz/L];
+    }
+    for (let iy = 0; iy < NY; iy++) {
+      for (let ix = 0; ix < NX; ix++) {
+        const p00=terrainPos(ix,iy), p10=terrainPos(ix+1,iy), p11=terrainPos(ix+1,iy+1), p01=terrainPos(ix,iy+1);
+        pushEnvTri(p00,p10,p11,triNormal(p00,p10,p11),0);
+        pushEnvTri(p00,p11,p01,triNormal(p00,p11,p01),0);
+      }
+    }
+    for (let ix = 0; ix < NX; ix++) {
+      let a=terrainPos(ix,0), b=terrainPos(ix+1,0);
+      pushEnvTri([a[0],a[1],SLAB_BOTTOM],[b[0],b[1],SLAB_BOTTOM],b,[0,-1,0],1);
+      pushEnvTri([a[0],a[1],SLAB_BOTTOM],b,a,[0,-1,0],1);
+      a=terrainPos(ix+1,NY); b=terrainPos(ix,NY);
+      pushEnvTri([a[0],a[1],SLAB_BOTTOM],[b[0],b[1],SLAB_BOTTOM],b,[0,1,0],1);
+      pushEnvTri([a[0],a[1],SLAB_BOTTOM],b,a,[0,1,0],1);
+    }
+    for (let iy = 0; iy < NY; iy++) {
+      let a=terrainPos(0,iy+1), b=terrainPos(0,iy);
+      pushEnvTri([a[0],a[1],SLAB_BOTTOM],[b[0],b[1],SLAB_BOTTOM],b,[-1,0,0],1);
+      pushEnvTri([a[0],a[1],SLAB_BOTTOM],b,a,[-1,0,0],1);
+      a=terrainPos(NX,iy); b=terrainPos(NX,iy+1);
+      pushEnvTri([a[0],a[1],SLAB_BOTTOM],[b[0],b[1],SLAB_BOTTOM],b,[1,0,0],1);
+      pushEnvTri([a[0],a[1],SLAB_BOTTOM],b,a,[1,0,0],1);
+    }
+    pushEnvTri([-halfX,-halfY,SLAB_BOTTOM],[-halfX,halfY,SLAB_BOTTOM],[halfX,halfY,SLAB_BOTTOM],[0,0,-1],1);
+    pushEnvTri([-halfX,-halfY,SLAB_BOTTOM],[halfX,halfY,SLAB_BOTTOM],[halfX,-halfY,SLAB_BOTTOM],[0,0,-1],1);
+
+    const rPoly = BUNDLE.river[0], rHalf = rPoly.length / 2;
+    for (let i = 0; i < rHalf - 1; i++) {
+      const w0=[rPoly[i][0],rPoly[i][1],3.3], w1=[rPoly[i+1][0],rPoly[i+1][1],3.3];
+      const e0=[rPoly[rPoly.length-1-i][0],rPoly[rPoly.length-1-i][1],3.3], e1=[rPoly[rPoly.length-2-i][0],rPoly[rPoly.length-2-i][1],3.3];
+      pushEnvTri(w0,e0,e1,[0,0,1],2); pushEnvTri(w0,e1,w1,[0,0,1],2);
+    }
+    for (const [p0, p1, bz] of BUNDLE.bridges) {
+      const dx=p1[0]-p0[0], dy=p1[1]-p0[1], L=Math.hypot(dx,dy)||1, px=-dy/L*9, py=dx/L*9;
+      pushEnvTri([p0[0]-px,p0[1]-py,bz],[p1[0]-px,p1[1]-py,bz],[p1[0]+px,p1[1]+py,bz],[0,0,1],4);
+      pushEnvTri([p0[0]-px,p0[1]-py,bz],[p1[0]+px,p1[1]+py,bz],[p0[0]+px,p0[1]+py,bz],[0,0,1],4);
+    }
+    function sampleGroundZ(x, y) {
+      const ix = Math.floor(Math.max(0, Math.min(NX-0.001, (x+halfX)/(2*halfX)*NX)));
+      const iy = Math.floor(Math.max(0, Math.min(NY-0.001, (y+halfY)/(2*halfY)*NY)));
+      return TZ[iy][ix] + 0.6;
+    }
+    for (const pk of BUNDLE.parks) {
+      const pts = pk.map(p => [p[0], p[1], sampleGroundZ(p[0], p[1])]);
+      for (let i = 1; i < pts.length - 1; i++) pushEnvTri(pts[0], pts[i], pts[i+1], [0,0,1], 3);
+    }
+    const envData = new Float32Array(envArr);
+
+    // --- Line Geometry ---
+    const streetLines = [];
+    for (const s of BUNDLE.streets) {
+      for (let i = 0; i < 16; i++) {
+        const t0=i/16, t1=(i+1)/16;
+        const x0=s[0][0]+(s[1][0]-s[0][0])*t0, y0=s[0][1]+(s[1][1]-s[0][1])*t0;
+        const x1=s[0][0]+(s[1][0]-s[0][0])*t1, y1=s[0][1]+(s[1][1]-s[0][1])*t1;
+        streetLines.push(x0,y0,sampleGroundZ(x0,y0)+0.2, x1,y1,sampleGroundZ(x1,y1)+0.2);
+      }
+    }
+    const prismLines = [];
+    const addEdge = (a,b) => prismLines.push(a[0],a[1],a[2], b[0],b[1],b[2]);
+    addEdge([-halfX,-halfY,SLAB_BOTTOM],[halfX,-halfY,SLAB_BOTTOM]);
+    addEdge([halfX,-halfY,SLAB_BOTTOM],[halfX,halfY,SLAB_BOTTOM]);
+    addEdge([halfX,halfY,SLAB_BOTTOM],[-halfX,halfY,SLAB_BOTTOM]);
+    addEdge([-halfX,halfY,SLAB_BOTTOM],[-halfX,-halfY,SLAB_BOTTOM]);
+    for (const [cx, cy] of [[-halfX,-halfY],[halfX,-halfY],[halfX,halfY],[-halfX,halfY]]) addEdge([cx,cy,SLAB_BOTTOM],[cx,cy,sampleGroundZ(cx,cy)]);
+
+    function buildFrustumLines(cam, dist) {
+      const lines = [], eye = cam.eye, fwd = cam.fwd;
+      let rx = fwd[1], ry = -fwd[0]; const rl = Math.hypot(rx, ry) || 1; rx /= rl; ry /= rl;
+      const ux = ry*fwd[2], uy = -rx*fwd[2], uz = rx*fwd[1] - ry*fwd[0];
+      const hh = Math.tan(cam.vfovRad/2)*dist, hw = Math.tan(cam.hfovRad/2)*dist;
+      const c = [eye[0]+fwd[0]*dist, eye[1]+fwd[1]*dist, eye[2]+fwd[2]*dist];
+      const tl=[c[0]-rx*hw+ux*hh,c[1]-ry*hw+uy*hh,c[2]+uz*hh];
+      const tr=[c[0]+rx*hw+ux*hh,c[1]+ry*hw+uy*hh,c[2]+uz*hh];
+      const br=[c[0]+rx*hw-ux*hh,c[1]+ry*hw-uy*hh,c[2]-uz*hh];
+      const bl=[c[0]-rx*hw-ux*hh,c[1]-ry*hw-uy*hh,c[2]-uz*hh];
+      const seg=(a,b)=>lines.push(a[0],a[1],a[2],b[0],b[1],b[2]);
+      seg(eye,tl); seg(eye,tr); seg(eye,br); seg(eye,bl);
+      seg(tl,tr); seg(tr,br); seg(br,bl); seg(bl,tl);
+      const m = p => [eye[0]+(p[0]-eye[0])*0.35, eye[1]+(p[1]-eye[1])*0.35, eye[2]+(p[2]-eye[2])*0.35];
+      seg(m(tl),m(tr)); seg(m(tr),m(br)); seg(m(br),m(bl)); seg(m(bl),m(tl));
+      seg([eye[0],eye[1],0],[eye[0],eye[1],eye[2]+35]);
+      return new Float32Array(lines);
+    }
+    const frustum1Data = buildFrustumLines(cam1, 2120);
+    const frustum2Data = buildFrustumLines(cam2, 860);
+
+    const rayClear = [], rayBlocked = [];
+    const firstBlockT = BUNDLE.blockers.length ? BUNDLE.blockers[0].t : 1.0;
+    const p1e = cam1.eye, p2e = cam2.eye;
+    const lerpP = t => [p1e[0]+(p2e[0]-p1e[0])*t, p1e[1]+(p2e[1]-p1e[1])*t, p1e[2]+(p2e[2]-p1e[2])*t];
+    const b0 = lerpP(firstBlockT);
+    rayClear.push(p1e[0],p1e[1],p1e[2], b0[0],b0[1],b0[2]);
+    for (let i = 0; i < 46; i++) {
+      const ta = firstBlockT + (1-firstBlockT)*(i/46), tb = firstBlockT + (1-firstBlockT)*((i+0.62)/46);
+      const pa = lerpP(ta), pb = lerpP(tb);
+      rayBlocked.push(pa[0],pa[1],pa[2], pb[0],pb[1],pb[2]);
+    }
+    for (const blk of BUNDLE.blockers) {
+      const bp = lerpP(blk.t);
+      rayBlocked.push(bp[0],bp[1],blk.rz, bp[0],bp[1],blk.top+8);
+    }
+    function buildMarkerMesh([x,y,z], r) {
+      const top=[x,y,z+r*1.6], bot=[x,y,z-r*1.6], pts=[[x+r,y,z],[x,y+r,z],[x-r,y,z],[x,y-r,z]], out=[];
+      for (let i=0; i<4; i++) { const a=pts[i], b=pts[(i+1)%4]; out.push(...a,...b,...top, ...b,...a,...bot); }
+      return new Float32Array(out);
+    }
+    const marker1Data = buildMarkerMesh(cam1.eye, 14);
+    const marker2Data = buildMarkerMesh(cam2.eye, 16);
+
+    // --- WebGL2 Setup ---
+    const canvas = document.getElementById('glCanvas');
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
+    if (!gl) {
+      document.getElementById('loadingBanner').textContent = 'WebGL2 is required to view the 3D Philadelphia model.';
+      return;
+    }
+    function compileShader(type, src) {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh));
+      return sh;
+    }
+    function createProgram(vs, fs) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compileShader(gl.VERTEX_SHADER, vs));
+      gl.attachShader(p, compileShader(gl.FRAGMENT_SHADER, fs));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+      return p;
+    }
+
+    const depthProg = createProgram(`#version 300 es
+      layout(location=0) in vec3 aPos;
+      layout(location=2) in float aFlag;
+      uniform mat4 uVP;
+      uniform float uSkipCam2;
+      void main() {
+        float fl = floor(aFlag + 0.5);
+        if (uSkipCam2 > 0.5 && mod(floor(fl / 2.0), 2.0) > 0.5) { gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
+        gl_Position = uVP * vec4(aPos, 1.0);
+      }`, `#version 300 es
+      precision highp float;
+      void main() {}`);
+
+    const mainProg = createProgram(`#version 300 es
+      layout(location=0) in vec3 aPos;
+      layout(location=1) in vec3 aNorm;
+      layout(location=2) in float aFlag;
+      uniform mat4 uVP;
+      uniform float uSkipCam2;
+      out vec3 vPos;
+      out vec3 vNorm;
+      flat out float vFlag;
+      void main() {
+        float fl = floor(aFlag + 0.5);
+        if (uSkipCam2 > 0.5 && mod(floor(fl / 2.0), 2.0) > 0.5) { gl_Position = vec4(2.0,2.0,2.0,1.0); return; }
+        vPos = aPos; vNorm = aNorm; vFlag = fl;
+        gl_Position = uVP * vec4(aPos, 1.0);
+      }`, `#version 300 es
+      precision highp float;
+      in vec3 vPos;
+      in vec3 vNorm;
+      flat in float vFlag;
+      uniform float uIsBuilding, uIsLight, uShowV1, uShowV2, uShowBlockers;
+      uniform vec3 uCam1Pos, uCam2Pos;
+      uniform mat4 uCam1VP, uCam2VP;
+      uniform sampler2D uDepth1, uDepth2;
+      out vec4 fragColor;
+
+      float testViewshed(vec3 pos, vec3 norm, vec3 camPos, mat4 camVP, sampler2D dTex, float isBldg, float skipSelfCam2) {
+        if (skipSelfCam2 > 0.5 && isBldg > 0.5 && mod(floor(vFlag / 2.0), 2.0) > 0.5) return 0.0;
+        vec3 toCam = camPos - pos;
+        float dist = length(toCam);
+        if (dist < 7.0) return 0.0;
+        vec3 dir = toCam / dist;
+        if (dot(norm, dir) < -0.025) return 0.0;
+        float off = clamp(dist * 0.0020, 0.45, 2.6);
+        vec3 sPos = pos + norm * (off * 0.65) + dir * (off * 1.15);
+        vec4 clip = camVP * vec4(sPos, 1.0);
+        if (clip.w <= 0.0) return 0.0;
+        vec3 ndc = clip.xyz / clip.w;
+        if (abs(ndc.x) > 0.996 || abs(ndc.y) > 0.996 || ndc.z < -1.0 || ndc.z > 1.0) return 0.0;
+        vec2 uv = ndc.xy * 0.5 + 0.5;
+        float zFrag = ndc.z * 0.5 + 0.5;
+        float t = 1.0 / 1024.0;
+        float vis = 0.0;
+        vis += (zFrag <= texture(dTex, uv).r + 0.00018) ? 1.0 : 0.0;
+        vis += (zFrag <= texture(dTex, uv + vec2(t,0.0)).r + 0.00018) ? 1.0 : 0.0;
+        vis += (zFrag <= texture(dTex, uv - vec2(t,0.0)).r + 0.00018) ? 1.0 : 0.0;
+        vis += (zFrag <= texture(dTex, uv + vec2(0.0,t)).r + 0.00018) ? 1.0 : 0.0;
+        vis += (zFrag <= texture(dTex, uv - vec2(0.0,t)).r + 0.00018) ? 1.0 : 0.0;
+        return step(0.45, vis / 5.0);
+      }
+
+      void main() {
+        vec3 n = normalize(vNorm);
+        vec3 sunDir = normalize(vec3(-0.35, -0.58, 0.74));
+        float ndl = max(dot(n, sunDir), 0.0);
+        float light = mix(0.42, 0.72, n.z * 0.5 + 0.5) + ndl * 0.42;
+        vec3 baseCol;
+        float allowViewshed = 1.0;
+
+        if (uIsBuilding > 0.5) {
+          float isBlocker = mod(floor(vFlag), 2.0);
+          float isLandmark = mod(floor(vFlag / 4.0), 2.0);
+          float isRoof = mod(floor(vFlag / 8.0), 2.0);
+          float hGrad = clamp((vPos.z - 10.0) / 260.0, 0.0, 1.0);
+          if (uIsLight > 0.5) {
+            baseCol = mix(vec3(0.84,0.85,0.87), vec3(0.96,0.96,0.98), hGrad*0.7 + isRoof*0.25);
+            if (isLandmark > 0.5) baseCol = mix(baseCol, vec3(0.75,0.81,0.89), 0.35);
+          } else {
+            baseCol = mix(vec3(0.24,0.27,0.33), vec3(0.46,0.50,0.58), hGrad*0.75 + isRoof*0.2);
+            if (isLandmark > 0.5) baseCol = mix(baseCol, vec3(0.48,0.56,0.68), 0.35);
+          }
+          if (isRoof < 0.5) baseCol *= (1.0 - smoothstep(0.82, 0.96, fract(vPos.z / 4.2)) * 0.06);
+          baseCol *= light;
+          if (uShowBlockers > 0.5 && isBlocker > 0.5) {
+            baseCol = mix(baseCol, vec3(0.92,0.20,0.32)*(0.55 + ndl*0.55), 0.74);
+          }
+        } else {
+          int mat = int(floor(vFlag + 0.5));
+          if (mat == 0) baseCol = (uIsLight > 0.5 ? vec3(0.76,0.78,0.80) : vec3(0.14,0.16,0.20)) * light;
+          else if (mat == 1) {
+            allowViewshed = 0.0;
+            vec3 slab = (uIsLight > 0.5 ? vec3(0.62,0.65,0.70) : vec3(0.11,0.13,0.17));
+            slab *= (1.0 - smoothstep(0.75, 0.95, fract((vPos.z + 110.0)/18.0)) * 0.09);
+            baseCol = slab * mix(0.68, 1.0, clamp((vPos.z + 110.0)/120.0, 0.0, 1.0)) * (0.65 + ndl*0.35);
+          } else if (mat == 2) baseCol = (uIsLight > 0.5 ? vec3(0.36,0.56,0.74) : vec3(0.10,0.24,0.38)) * (0.85 + ndl*0.2);
+          else if (mat == 3) baseCol = (uIsLight > 0.5 ? vec3(0.56,0.72,0.54) : vec3(0.16,0.30,0.20)) * light;
+          else baseCol = (uIsLight > 0.5 ? vec3(0.68,0.68,0.70) : vec3(0.26,0.28,0.32)) * light;
+        }
+
+        if (allowViewshed > 0.5 && (uShowV1 > 0.5 || uShowV2 > 0.5)) {
+          float v1 = (uShowV1 > 0.5) ? testViewshed(vPos, n, uCam1Pos, uCam1VP, uDepth1, uIsBuilding, 0.0) : 0.0;
+          float v2 = (uShowV2 > 0.5) ? testViewshed(vPos, n, uCam2Pos, uCam2VP, uDepth2, uIsBuilding, 1.0) : 0.0;
+          float shade = 0.62 + ndl * 0.45;
+          float strength = (uIsBuilding > 0.5) ? 0.78 : 0.48;
+          if (v1 > 0.5 && v2 > 0.5) baseCol = mix(baseCol, vec3(0.10,0.88,0.52)*shade, strength);
+          else if (v1 > 0.5) baseCol = mix(baseCol, vec3(0.05,0.78,0.94)*shade, strength);
+          else if (v2 > 0.5) baseCol = mix(baseCol, vec3(0.98,0.66,0.08)*shade, strength);
+        }
+        fragColor = vec4(baseCol, 1.0);
+      }`);
+
+    const lineProg = createProgram(`#version 300 es
+      layout(location=0) in vec3 aPos;
+      uniform mat4 uVP;
+      void main() { gl_Position = uVP * vec4(aPos, 1.0); }`, `#version 300 es
+      precision highp float;
+      uniform vec4 uColor;
+      out vec4 fragColor;
+      void main() { fragColor = uColor; }`);
+
+    function createMeshVAO(arr) {
+      const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+      const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 28, 24);
+      gl.bindVertexArray(null);
+      return { vao, count: arr.length / 7 };
+    }
+    function createPosVAO(arr) {
+      const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+      const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, arr, gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 12, 0);
+      gl.bindVertexArray(null);
+      return { vao, count: arr.length / 3 };
+    }
+
+    const bldgVAO = createMeshVAO(bldgData), envVAO = createMeshVAO(envData);
+    const streetVAO = createPosVAO(new Float32Array(streetLines));
+    const prismVAO = createPosVAO(new Float32Array(prismLines));
+    const frustum1VAO = createPosVAO(frustum1Data), frustum2VAO = createPosVAO(frustum2Data);
+    const rayClearVAO = createPosVAO(new Float32Array(rayClear));
+    const rayBlockedVAO = createPosVAO(new Float32Array(rayBlocked));
+    const marker1VAO = createPosVAO(marker1Data), marker2VAO = createPosVAO(marker2Data);
+
+    const DEPTH_SIZE = 1024;
+    function createDepthTarget() {
+      const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, DEPTH_SIZE, DEPTH_SIZE, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const fbo = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+      gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      return { tex, fbo };
+    }
+    const depth1 = createDepthTarget(), depth2 = createDepthTarget();
+    function bakeDepthMap(target, vp, skipCam2) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+      gl.viewport(0, 0, DEPTH_SIZE, DEPTH_SIZE);
+      gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.useProgram(depthProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(depthProg, 'uVP'), false, vp);
+      gl.uniform1f(gl.getUniformLocation(depthProg, 'uSkipCam2'), 0.0);
+      gl.bindVertexArray(envVAO.vao); gl.drawArrays(gl.TRIANGLES, 0, envVAO.count);
+      gl.uniform1f(gl.getUniformLocation(depthProg, 'uSkipCam2'), skipCam2 ? 1.0 : 0.0);
+      gl.bindVertexArray(bldgVAO.vao); gl.drawArrays(gl.TRIANGLES, 0, bldgVAO.count);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    }
+    bakeDepthMap(depth1, cam1.vp, false);
+    bakeDepthMap(depth2, cam2.vp, true);
+
+    // --- Camera State & Presets ---
+    function portraitDistScale() {
+      const a = canvas.clientWidth / Math.max(1, canvas.clientHeight);
+      return a < 1.0 ? Math.min(1.85, 1.05 / Math.max(0.5, a)) : 1.0;
+    }
+    let camState = { mode: 'orbit', target: [-60, 60, 20], yaw: -26*Math.PI/180, pitch: 33*Math.PI/180, dist: 2950 * portraitDistScale() };
+    let anim = null;
+    function getPreset(name) {
+      const ms = portraitDistScale();
+      if (name === 'overview') return { mode: 'orbit', target: [-60, 60, 20], yaw: -26*Math.PI/180, pitch: 33*Math.PI/180, dist: 2950 * ms };
+      if (name === 'profile')  return { mode: 'orbit', target: [-150, 220, 75], yaw: 2*Math.PI/180, pitch: 8*Math.PI/180, dist: 2250 * ms };
+      if (name === 'top')      return { mode: 'orbit', target: [-40, 40, 20], yaw: 0, pitch: 84*Math.PI/180, dist: 3100 * ms };
+      if (name === 'p1')       return { mode: 'p1', target: cam1.target, yaw: 0, pitch: 0, dist: 10 };
+      if (name === 'p2')       return { mode: 'p2', target: cam2.target, yaw: 0, pitch: 0, dist: 10 };
+      return getPreset('overview');
+    }
+
+    const povOverlayWrap = document.getElementById('povOverlayWrap');
+    const povFrame = document.getElementById('povFrame');
+    const povImg = document.getElementById('povImg');
+    const povBadge = document.getElementById('povBadge');
+    const povSliderRow = document.getElementById('povSliderRow');
+    const povOpacity = document.getElementById('povOpacity');
+    const povOpacityVal = document.getElementById('povOpacityVal');
+    const povSliderLabel = document.getElementById('povSliderLabel');
+
+    function updatePovOverlayLayout() {
+      if (camState.mode !== 'p1' && camState.mode !== 'p2') {
+        povOverlayWrap.classList.add('hidden');
+        povSliderRow.classList.add('hidden');
+        return;
+      }
+      povOverlayWrap.classList.remove('hidden');
+      povSliderRow.classList.remove('hidden');
+      const photo = camState.mode === 'p1' ? cam1 : cam2;
+      const cw = canvas.clientWidth, ch = canvas.clientHeight, viewAspect = cw / Math.max(1, ch);
+      let w, h;
+      if (viewAspect >= photo.aspect) { h = ch; w = h * photo.aspect; }
+      else { w = cw; h = w / photo.aspect; }
+      povFrame.style.width = `${Math.round(w)}px`;
+      povFrame.style.height = `${Math.round(h)}px`;
+      povImg.src = camState.mode === 'p1' ? BUNDLE.p1Img : BUNDLE.p2Img;
+      povImg.style.opacity = (parseInt(povOpacity.value, 10) / 100).toFixed(2);
+      povBadge.textContent = camState.mode === 'p1' ? 'Photo 1 POV · 3400 Walnut St' : 'Photo 2 POV · 1700 Market St (~30F)';
+      povSliderLabel.textContent = camState.mode === 'p1' ? 'Photo 1 Overlay' : 'Photo 2 Overlay';
+    }
+
+    function setActivePresetBtn(name) {
+      document.querySelectorAll('.preset-btn').forEach(btn => btn.classList.toggle('ui-btn-active', btn.dataset.preset === name));
+    }
+    function goPreset(name) {
+      setActivePresetBtn(name);
+      const dst = getPreset(name);
+      if (dst.mode !== 'orbit') {
+        camState.mode = dst.mode; anim = null; updatePovOverlayLayout(); requestRender(); return;
+      }
+      if (camState.mode !== 'orbit') {
+        camState.mode = 'orbit'; camState.target = [...dst.target];
+        camState.yaw = dst.yaw; camState.pitch = dst.pitch; camState.dist = dst.dist;
+        updatePovOverlayLayout(); requestRender(); return;
+      }
+      anim = { t0: performance.now(), dur: 500, src: { target: [...camState.target], yaw: camState.yaw, pitch: camState.pitch, dist: camState.dist }, dst };
+      updatePovOverlayLayout(); requestRender();
+    }
+
+    // --- UI Controls ---
+    document.querySelectorAll('.preset-btn, .preset-jump').forEach(b => b.addEventListener('click', () => goPreset(b.dataset.preset)));
+    document.getElementById('thumbP1').addEventListener('click', () => goPreset('p1'));
+    document.getElementById('thumbP2').addEventListener('click', () => goPreset('p2'));
+    document.getElementById('btnExitPov').addEventListener('click', () => goPreset('overview'));
+    povOpacity.addEventListener('input', () => {
+      povOpacityVal.textContent = `${povOpacity.value}%`;
+      povImg.style.opacity = (parseInt(povOpacity.value, 10) / 100).toFixed(2);
+    });
+    document.getElementById('btnToggleInfo').addEventListener('click', () => document.getElementById('infoDrawer').classList.toggle('hidden'));
+    document.getElementById('btnTogglePhotos').addEventListener('click', () => document.getElementById('photosDrawer').classList.toggle('hidden'));
+    document.getElementById('btnTogglePhotosMobile').addEventListener('click', () => document.getElementById('photosDrawer').classList.toggle('hidden'));
+    document.getElementById('btnClosePhotos').addEventListener('click', () => document.getElementById('photosDrawer').classList.add('hidden'));
+    const btnTheme = document.getElementById('btnTheme');
+    btnTheme.addEventListener('click', () => {
+      const nowLight = document.documentElement.classList.toggle('light');
+      document.documentElement.classList.toggle('dark', !nowLight);
+      btnTheme.textContent = nowLight ? 'Dark' : 'Light';
+      requestRender();
+    });
+
+    const opts = {
+      v1: document.getElementById('chkV1'),
+      v2: document.getElementById('chkV2'),
+      frustum: document.getElementById('chkFrustum'),
+      ray: document.getElementById('chkRay'),
+      labels: document.getElementById('chkLabels'),
+    };
+    Object.values(opts).forEach(el => el.addEventListener('change', requestRender));
+
+    // --- Pointer + Multi-Touch Orbit / Pan / Pinch-Zoom ---
+    const pointers = new Map();
+    let prevPinchDist = 0, prevPinchMid = null;
+    canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+    function detachFromPov() {
+      if (camState.mode === 'orbit') return;
+      const srcCam = camState.mode === 'p1' ? cam1 : cam2;
+      camState.mode = 'orbit';
+      camState.target = [srcCam.eye[0]+srcCam.fwd[0]*400, srcCam.eye[1]+srcCam.fwd[1]*400, Math.max(20, srcCam.eye[2]+srcCam.fwd[2]*400)];
+      camState.dist = 520;
+      camState.yaw = Math.atan2(srcCam.eye[0]-camState.target[0], -(srcCam.eye[1]-camState.target[1]));
+      camState.pitch = 0.35;
+      setActivePresetBtn('');
+      updatePovOverlayLayout();
+    }
+
+    canvas.addEventListener('pointerdown', e => {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY, btn: e.button, shift: e.shiftKey });
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        prevPinchDist = Math.hypot(b.x - a.x, b.y - a.y);
+        prevPinchMid = { x: (a.x + b.x)/2, y: (a.y + b.y)/2 };
+      }
+      detachFromPov();
+      anim = null;
+    });
+    canvas.addEventListener('pointermove', e => {
+      if (!pointers.has(e.pointerId)) return;
+      const prev = pointers.get(e.pointerId);
+      const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+      prev.x = e.clientX; prev.y = e.clientY;
+
+      if (pointers.size === 1) {
+        if (prev.btn === 2 || prev.shift) {
+          const scale = camState.dist * 0.0014, cosY = Math.cos(camState.yaw), sinY = Math.sin(camState.yaw);
+          camState.target[0] -= (dx*cosY - dy*sinY) * scale;
+          camState.target[1] -= (-dx*sinY - dy*cosY) * scale;
+        } else {
+          camState.yaw += dx * 0.0065;
+          camState.pitch = Math.max(0.05, Math.min(1.48, camState.pitch + dy * 0.0065));
+        }
+        requestRender();
+      } else if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const dist = Math.hypot(b.x - a.x, b.y - a.y);
+        const mid = { x: (a.x + b.x)/2, y: (a.y + b.y)/2 };
+        if (prevPinchDist > 5) {
+          camState.dist = Math.max(260, Math.min(5400, camState.dist * (prevPinchDist / Math.max(5, dist))));
+        }
+        if (prevPinchMid) {
+          const mdx = mid.x - prevPinchMid.x, mdy = mid.y - prevPinchMid.y;
+          const scale = camState.dist * 0.0015, cosY = Math.cos(camState.yaw), sinY = Math.sin(camState.yaw);
+          camState.target[0] -= (mdx*cosY - mdy*sinY) * scale;
+          camState.target[1] -= (-mdx*sinY - mdy*cosY) * scale;
+        }
+        prevPinchDist = dist; prevPinchMid = mid;
+        requestRender();
+      }
+    });
+    function releasePointer(e) {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) { prevPinchDist = 0; prevPinchMid = null; }
+    }
+    canvas.addEventListener('pointerup', releasePointer);
+    canvas.addEventListener('pointercancel', releasePointer);
+    canvas.addEventListener('wheel', e => {
+      e.preventDefault();
+      if (camState.mode !== 'orbit') return;
+      camState.dist = Math.max(260, Math.min(5400, camState.dist * Math.exp(e.deltaY * 0.0011)));
+      anim = null; requestRender();
+    }, { passive: false });
+
+    // --- 3D Landmark Labels ---
+    const labelsLayer = document.getElementById('labelsLayer');
+    const labelNodes = BUNDLE.landmarks.map(lm => {
+      const el = document.createElement('div');
+      el.className = 'label-pin';
+      let styleCls = 'ui-card';
+      let dotCls = 'bg-slate-400';
+      if (lm.type === 'p1') { styleCls = 'bg-cyan-400 text-slate-950 border border-cyan-200 font-semibold'; dotCls = 'bg-slate-950'; }
+      else if (lm.type === 'p2') { styleCls = 'bg-amber-400 text-slate-950 border border-amber-200 font-semibold'; dotCls = 'bg-slate-950'; }
+      else if (lm.type === 'blocker') { styleCls = 'bg-rose-600 text-white border border-rose-300 font-semibold'; dotCls = 'bg-white'; }
+      else if (lm.type === 'river') { styleCls = 'bg-sky-900/85 text-sky-100 border border-sky-400/40'; dotCls = 'bg-sky-300'; }
+      el.innerHTML = `<div class="px-2 py-0.5 rounded-md text-xs shadow-lg flex items-center gap-1.5 ${styleCls}">
+        <span class="w-1.5 h-1.5 rounded-full ${dotCls}"></span><span>${lm.name}</span>
+      </div>`;
+      labelsLayer.appendChild(el);
+      return { lm, el };
+    });
+
+    function updateLabels(vp, cw, ch) {
+      const show = opts.labels.checked && camState.mode === 'orbit';
+      const showBlk = opts.ray.checked;
+      for (const { lm, el } of labelNodes) {
+        if (!show || (lm.type === 'blocker' && !showBlk)) { el.style.display = 'none'; continue; }
+        const [x, y, z] = lm.pos;
+        const cx = vp[0]*x + vp[4]*y + vp[8]*z + vp[12];
+        const cy = vp[1]*x + vp[5]*y + vp[9]*z + vp[13];
+        const cz = vp[2]*x + vp[6]*y + vp[10]*z + vp[14];
+        const cw_ = vp[3]*x + vp[7]*y + vp[11]*z + vp[15];
+        if (cw_ <= 0 || cz < -cw_ || cz > cw_) { el.style.display = 'none'; continue; }
+        const sx = (cx/cw_*0.5 + 0.5)*cw, sy = (1.0 - (cy/cw_*0.5 + 0.5))*ch;
+        if (sx < -40 || sx > cw + 40 || sy < -30 || sy > ch + 30) { el.style.display = 'none'; continue; }
+        el.style.display = 'block';
+        el.style.left = `${sx.toFixed(1)}px`;
+        el.style.top = `${sy.toFixed(1)}px`;
+      }
+    }
+
+    // --- Render Loop ---
+    let rafId = 0;
+    function requestRender() { if (!rafId) rafId = requestAnimationFrame(render); }
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = canvas.clientWidth, ch = canvas.clientHeight;
+      if (canvas.width !== Math.round(cw*dpr) || canvas.height !== Math.round(ch*dpr)) {
+        canvas.width = Math.round(cw*dpr); canvas.height = Math.round(ch*dpr);
+      }
+      updatePovOverlayLayout();
+      requestRender();
+    }
+    window.addEventListener('resize', resize);
+
+    function render(now) {
+      rafId = 0;
+      if (anim) {
+        const t = Math.min(1, (now - anim.t0) / anim.dur);
+        const e = t < 0.5 ? 2*t*t : 1 - Math.pow(-2*t + 2, 2)/2;
+        camState.target[0] = anim.src.target[0] + (anim.dst.target[0]-anim.src.target[0])*e;
+        camState.target[1] = anim.src.target[1] + (anim.dst.target[1]-anim.src.target[1])*e;
+        camState.target[2] = anim.src.target[2] + (anim.dst.target[2]-anim.src.target[2])*e;
+        camState.yaw = anim.src.yaw + (anim.dst.yaw-anim.src.yaw)*e;
+        camState.pitch = anim.src.pitch + (anim.dst.pitch-anim.src.pitch)*e;
+        camState.dist = anim.src.dist + (anim.dst.dist-anim.src.dist)*e;
+        if (t < 1) requestRender(); else anim = null;
+      }
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = canvas.clientWidth, ch = canvas.clientHeight;
+      if (canvas.width !== Math.round(cw*dpr) || canvas.height !== Math.round(ch*dpr)) {
+        canvas.width = Math.round(cw*dpr); canvas.height = Math.round(ch*dpr);
+      }
+
+      gl.viewport(0, 0, canvas.width, canvas.height);
+      const lightMode = document.documentElement.classList.contains('light');
+      if (lightMode) gl.clearColor(0.93, 0.95, 0.97, 1.0);
+      else gl.clearColor(0.05, 0.07, 0.11, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST); gl.depthMask(true);
+
+      const viewAspect = cw / Math.max(1, ch);
+      let vp;
+      if (camState.mode === 'p1' || camState.mode === 'p2') {
+        const pc = camState.mode === 'p1' ? cam1 : cam2;
+        let vfov = pc.vfovRad;
+        if (viewAspect < pc.aspect) vfov = 2 * Math.atan(Math.tan(pc.hfovRad / 2) / viewAspect);
+        vp = mat4Mul(mat4Perspective(vfov, viewAspect, pc.near, 4500.0), pc.view);
+      } else {
+        const cp = Math.cos(camState.pitch), sp = Math.sin(camState.pitch);
+        const eye = [
+          camState.target[0] + camState.dist*cp*Math.sin(camState.yaw),
+          camState.target[1] - camState.dist*cp*Math.cos(camState.yaw),
+          camState.target[2] + camState.dist*sp
+        ];
+        vp = mat4Mul(mat4Perspective(40*Math.PI/180, viewAspect, 15.0, 12000.0), mat4LookAt(eye, camState.target, [0,0,1]));
+      }
+
+      gl.useProgram(mainProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(mainProg, 'uVP'), false, vp);
+      gl.uniform1f(gl.getUniformLocation(mainProg, 'uIsLight'), lightMode ? 1.0 : 0.0);
+      gl.uniform1f(gl.getUniformLocation(mainProg, 'uShowV1'), opts.v1.checked ? 1.0 : 0.0);
+      gl.uniform1f(gl.getUniformLocation(mainProg, 'uShowV2'), opts.v2.checked ? 1.0 : 0.0);
+      gl.uniform1f(gl.getUniformLocation(mainProg, 'uShowBlockers'), opts.ray.checked ? 1.0 : 0.0);
+      gl.uniform3fv(gl.getUniformLocation(mainProg, 'uCam1Pos'), cam1.eye);
+      gl.uniform3fv(gl.getUniformLocation(mainProg, 'uCam2Pos'), cam2.eye);
+      gl.uniformMatrix4fv(gl.getUniformLocation(mainProg, 'uCam1VP'), false, cam1.vp);
+      gl.uniformMatrix4fv(gl.getUniformLocation(mainProg, 'uCam2VP'), false, cam2.vp);
+
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, depth1.tex);
+      gl.uniform1i(gl.getUniformLocation(mainProg, 'uDepth1'), 0);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, depth2.tex);
+      gl.uniform1i(gl.getUniformLocation(mainProg, 'uDepth2'), 1);
+
+      gl.uniform1f(gl.getUniformLocation(mainProg, 'uSkipCam2'), 0.0);
+      gl.uniform1f(gl.getUniformLocation(mainProg, 'uIsBuilding'), 0.0);
+      gl.bindVertexArray(envVAO.vao); gl.drawArrays(gl.TRIANGLES, 0, envVAO.count);
+
+      gl.uniform1f(gl.getUniformLocation(mainProg, 'uSkipCam2'), camState.mode === 'p2' ? 1.0 : 0.0);
+      gl.uniform1f(gl.getUniformLocation(mainProg, 'uIsBuilding'), 1.0);
+      gl.bindVertexArray(bldgVAO.vao); gl.drawArrays(gl.TRIANGLES, 0, bldgVAO.count);
+
+      gl.useProgram(lineProg);
+      gl.uniformMatrix4fv(gl.getUniformLocation(lineProg, 'uVP'), false, vp);
+      const uCol = gl.getUniformLocation(lineProg, 'uColor');
+      gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+      gl.uniform4f(uCol, lightMode?0.35:0.55, lightMode?0.40:0.62, lightMode?0.46:0.72, 0.24);
+      gl.bindVertexArray(streetVAO.vao); gl.drawArrays(gl.LINES, 0, streetVAO.count);
+
+      gl.uniform4f(uCol, lightMode?0.25:0.45, lightMode?0.28:0.52, lightMode?0.34:0.62, 0.45);
+      gl.bindVertexArray(prismVAO.vao); gl.drawArrays(gl.LINES, 0, prismVAO.count);
+
+      if (opts.frustum.checked && camState.mode === 'orbit') {
+        if (opts.v1.checked) { gl.uniform4f(uCol, 0.04,0.80,0.96,0.85); gl.bindVertexArray(frustum1VAO.vao); gl.drawArrays(gl.LINES,0,frustum1VAO.count); }
+        if (opts.v2.checked) { gl.uniform4f(uCol, 0.98,0.66,0.08,0.85); gl.bindVertexArray(frustum2VAO.vao); gl.drawArrays(gl.LINES,0,frustum2VAO.count); }
+      }
+      if (opts.ray.checked && camState.mode === 'orbit') {
+        gl.uniform4f(uCol, 0.20,0.92,0.58,0.95); gl.bindVertexArray(rayClearVAO.vao); gl.drawArrays(gl.LINES,0,rayClearVAO.count);
+        gl.uniform4f(uCol, 0.98,0.22,0.34,0.95); gl.bindVertexArray(rayBlockedVAO.vao); gl.drawArrays(gl.LINES,0,rayBlockedVAO.count);
+      }
+      if (camState.mode === 'orbit') {
+        gl.uniform4f(uCol, 0.04,0.84,0.98,1.0); gl.bindVertexArray(marker1VAO.vao); gl.drawArrays(gl.TRIANGLES,0,marker1VAO.count);
+        gl.uniform4f(uCol, 1.0,0.68,0.10,1.0); gl.bindVertexArray(marker2VAO.vao); gl.drawArrays(gl.TRIANGLES,0,marker2VAO.count);
+      }
+
+      gl.disable(gl.BLEND);
+      updateLabels(vp, cw, ch);
+    }
+
+    document.getElementById('loadingBanner').classList.add('hidden');
+    resize();
+    if (params.get('preset')) goPreset(params.get('preset'));
+  })();
+  </script>
+</body>
+</html>
